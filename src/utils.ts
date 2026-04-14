@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { URL, fileURLToPath } from 'node:url';
 import { SpotifyApi } from '@spotify/web-api-ts-sdk';
 import open from 'open';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CONFIG_FILE = path.join(__dirname, '../spotify-config.json');
+const CONFIG_DIR = path.join(os.homedir(), '.spotify-mcp');
+const CONFIG_FILE = path.join(CONFIG_DIR, 'spotify-config.json');
 
 export interface SpotifyConfig {
   clientId: string;
@@ -43,6 +44,9 @@ export function loadSpotifyConfig(): SpotifyConfig {
 }
 
 export function saveSpotifyConfig(config: SpotifyConfig): void {
+  if (!fs.existsSync(CONFIG_DIR)) {
+    fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  }
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf8');
 }
 
@@ -323,14 +327,10 @@ export async function authorizeSpotify(): Promise<void> {
       console.log(
         `Listening for Spotify authentication callback on port ${port}`,
       );
-      console.log('Opening browser for authorization...');
+      console.log('Please visit this URL to authorize:');
+      console.log(authorizationUrl);
 
-      open(authorizationUrl).catch((_error: Error) => {
-        console.log(
-          'Failed to open browser automatically. Please visit this URL to authorize:',
-        );
-        console.log(authorizationUrl);
-      });
+      open(authorizationUrl).catch(() => {});
     });
 
     server.on('error', (error) => {
@@ -367,4 +367,34 @@ export async function handleSpotifyRequest<T>(
     // Rethrow other errors
     throw error;
   }
+}
+
+/**
+ * Make an authenticated fetch call to the Spotify Web API.
+ * Ensures the access token is fresh before making the request.
+ * Use this for endpoints where the SDK is outdated (Feb 2026 API changes).
+ */
+export async function spotifyFetch(
+  path: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  // Ensure token is fresh
+  await createSpotifyApi();
+  const config = loadSpotifyConfig();
+
+  const response = await fetch(`https://api.spotify.com/v1${path}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${config.accessToken}`,
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+  if (!response.ok) {
+    const errorData = await response.text();
+    throw new Error(`Spotify API error ${response.status}: ${errorData}`);
+  }
+
+  return response;
 }

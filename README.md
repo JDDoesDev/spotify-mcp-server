@@ -3,11 +3,14 @@
 <h1>Spotify MCP Server</h1>
 </div>
 
+> **Fork notice**: This is a fork of [marcelmarais/spotify-mcp-server](https://github.com/marcelmarais/spotify-mcp-server) updated to be compatible with the [Spotify Web API February 2026 breaking changes](https://developer.spotify.com/documentation/web-api/references/changes/february-2026). The original repository uses `@spotify/web-api-ts-sdk` v1.2.0 which has not been updated for these changes. See [What Changed](#february-2026-api-migration) below.
+
 A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server that enables AI assistants like Cursor & Claude to control Spotify playback and manage playlists.
 
 <details>
 <summary>Contents</summary>
 
+- [February 2026 API Migration](#february-2026-api-migration)
 - [Example Interactions](#example-interactions)
 - [Tools](#tools)
   - [Read Operations](#read-operations)
@@ -23,12 +26,46 @@ A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) se
 - [Integrating with Claude Desktop, Cursor, and VsCode (Cline)](#integrating-with-claude-desktop-and-cursor)
 </details>
 
+## February 2026 API Migration
+
+Spotify made sweeping breaking changes to their Web API in February 2026 ([changelog](https://developer.spotify.com/documentation/web-api/references/changes/february-2026), [migration guide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)). Every existing TypeScript/Node Spotify SDK is abandoned and has not been updated.
+
+This fork patches the affected tools with direct `fetch` calls while keeping the SDK for endpoints that still work (all playback/queue/device/search endpoints were unaffected). A `spotifyFetch()` helper in `utils.ts` handles token refresh and auth headers.
+
+### Changes made
+
+**Removed endpoint migrations (5 tools):**
+| Tool | Old Endpoint | New Endpoint |
+|------|-------------|--------------|
+| `createPlaylist` | `POST /users/{id}/playlists` | `POST /me/playlists` |
+| `saveOrRemoveAlbumForUser` (save) | `PUT /me/albums` | `PUT /me/library` (with Spotify URIs) |
+| `saveOrRemoveAlbumForUser` (remove) | `DELETE /me/albums` | `DELETE /me/library` (with Spotify URIs) |
+| `checkUsersSavedAlbums` | `GET /me/albums/contains` | `GET /me/library/contains` (with Spotify URIs) |
+| `getAlbums` (batch) | `GET /albums?ids=` | Individual `GET /albums/{id}` via `Promise.all` |
+
+**Renamed endpoint migrations (4 tools):**
+| Tool | Old Path | New Path |
+|------|----------|----------|
+| `getPlaylistTracks` | `/playlists/{id}/tracks` | `/playlists/{id}/items` |
+| `addTracksToPlaylist` | `/playlists/{id}/tracks` | `/playlists/{id}/items` |
+| `removeTracksFromPlaylist` | `/playlists/{id}/tracks` | `/playlists/{id}/items` |
+| `reorderPlaylistItems` | `/playlists/{id}/tracks` | `/playlists/{id}/items` |
+
+**Response field fixes (2 tools):**
+- `getPlaylist` and `getMyPlaylists` — handle `tracks` renamed to `items` in playlist responses
+
+**Search limit update (1 tool):**
+- `searchSpotify` — max results per request reduced from 50 to 10 (API-enforced)
+
+**Unaffected tools (18):** All playback, queue, volume, device, now-playing, recently-played, and saved tracks tools work as before.
+
 ## Example Interactions
 
 - _"Play Elvis's first song"_
 - _"Create a Taylor Swift / Slipknot fusion playlist"_
 - _"Copy all the techno tracks from my workout playlist to my work playlist"_
 - _"Turn the volume down a bit"_
+- _"Add this song to my queue"_
 
 ## Tools
 
@@ -40,9 +77,9 @@ A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) se
    - **Parameters**:
      - `query` (string): The search term
      - `type` (string): Type of item to search for (track, album, artist, playlist)
-     - `limit` (number, optional): Maximum number of results to return (10-50)
+     - `limit` (number, optional): Maximum number of results to return (1-10)
    - **Returns**: List of matching items with their IDs, names, and additional details
-   - **Example**: `searchSpotify("bohemian rhapsody", "track", 20)`
+   - **Example**: `searchSpotify("bohemian rhapsody", "track", 10)`
 
 2. **getNowPlaying**
 
@@ -172,10 +209,10 @@ A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) se
    - **Description**: Add tracks to an existing Spotify playlist
    - **Parameters**:
      - `playlistId` (string): ID of the playlist
-     - `trackUris` (array): Array of track URIs or IDs to add
+     - `trackIds` (array): Array of Spotify track IDs to add
      - `position` (number, optional): Position to insert tracks
-   - **Returns**: Success status and snapshot ID
-   - **Example**: `addTracksToPlaylist({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", trackUris: ["spotify:track:4iV5W9uYEdYUVa79Axb7Rh"] })`
+   - **Returns**: Success status
+   - **Example**: `addTracksToPlaylist({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", trackIds: ["4iV5W9uYEdYUVa79Axb7Rh"] })`
 
 8. **addToQueue**
 
@@ -200,13 +237,13 @@ A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) se
 
 10. **adjustVolume**
 
-   - **Description**: Adjust the playback volume up or down by a relative amount (requires Spotify Premium)
-   - **Parameters**:
-     - `adjustment` (number): The amount to adjust volume by (-100 to 100). Positive values increase volume, negative values decrease it.
-     - `deviceId` (string, optional): ID of the device to adjust volume on
-   - **Returns**: Success status showing the volume change (e.g., "Volume increased from 50% to 60%")
-   - **Example**: `adjustVolume({ adjustment: 10 })` (increase by 10%)
-   - **Example**: `adjustVolume({ adjustment: -20 })` (decrease by 20%)
+    - **Description**: Adjust the playback volume up or down by a relative amount (requires Spotify Premium)
+    - **Parameters**:
+      - `adjustment` (number): The amount to adjust volume by (-100 to 100). Positive values increase volume, negative values decrease it.
+      - `deviceId` (string, optional): ID of the device to adjust volume on
+    - **Returns**: Success status showing the volume change (e.g., "Volume increased from 50% to 60%")
+    - **Example**: `adjustVolume({ adjustment: 10 })` (increase by 10%)
+    - **Example**: `adjustVolume({ adjustment: -20 })` (decrease by 20%)
 
 
 ### Album Operations
@@ -301,7 +338,7 @@ A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) se
 ### Installation
 
 ```bash
-git clone https://github.com/marcelmarais/spotify-mcp-server.git
+git clone https://github.com/jddoesdev/spotify-mcp-server.git
 cd spotify-mcp-server
 npm install
 npm run build

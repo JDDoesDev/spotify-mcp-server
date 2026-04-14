@@ -1,7 +1,7 @@
 import type { MaxInt } from '@spotify/web-api-ts-sdk';
 import { z } from 'zod';
 import type { SpotifyHandlerExtra, tool } from './types.js';
-import { formatDuration, handleSpotifyRequest } from './utils.js';
+import { formatDuration, handleSpotifyRequest, spotifyFetch } from './utils.js';
 
 const getAlbums: tool<{
   albumIds: z.ZodUnion<[z.ZodString, z.ZodArray<z.ZodString>]>;
@@ -30,11 +30,12 @@ const getAlbums: tool<{
     }
 
     try {
-      const albums = await handleSpotifyRequest(async (spotifyApi) => {
-        return ids.length === 1
-          ? [await spotifyApi.albums.get(ids[0])]
-          : await spotifyApi.albums.get(ids);
-      });
+      const albums: any[] = await Promise.all(
+        ids.map(async (id) => {
+          const response = await spotifyFetch(`/albums/${id}`);
+          return await response.json();
+        }),
+      );
 
       if (albums.length === 0) {
         return {
@@ -49,7 +50,7 @@ const getAlbums: tool<{
 
       if (albums.length === 1) {
         const album = albums[0];
-        const artists = album.artists.map((a) => a.name).join(', ');
+        const artists = album.artists.map((a: any) => a.name).join(', ');
         const releaseDate = album.release_date;
         const totalTracks = album.total_tracks;
         const albumType = album.album_type;
@@ -68,7 +69,7 @@ const getAlbums: tool<{
         .map((album, i) => {
           if (!album) return `${i + 1}. [Album not found]`;
 
-          const artists = album.artists.map((a) => a.name).join(', ');
+          const artists = album.artists.map((a: any) => a.name).join(', ');
           return `${i + 1}. "${album.name}" by ${artists} (${album.release_date}) - ${album.total_tracks} tracks - ID: ${album.id}`;
         })
         .join('\n');
@@ -204,10 +205,9 @@ const saveOrRemoveAlbumForUser: tool<{
     }
 
     try {
-      await handleSpotifyRequest(async (spotifyApi) => {
-        return action === 'save'
-          ? await spotifyApi.currentUser.albums.saveAlbums(albumIds)
-          : await spotifyApi.currentUser.albums.removeSavedAlbums(albumIds);
+      const uris = albumIds.map((id) => `spotify:album:${id}`).join(',');
+      await spotifyFetch(`/me/library?uris=${encodeURIComponent(uris)}`, {
+        method: action === 'save' ? 'PUT' : 'DELETE',
       });
 
       const actionPastTense = action === 'save' ? 'saved' : 'removed';
@@ -262,9 +262,11 @@ const checkUsersSavedAlbums: tool<{
     }
 
     try {
-      const savedStatus = await handleSpotifyRequest(async (spotifyApi) => {
-        return await spotifyApi.currentUser.albums.hasSavedAlbums(albumIds);
-      });
+      const uris = albumIds.map((id) => `spotify:album:${id}`).join(',');
+      const response = await spotifyFetch(
+        `/me/library/contains?uris=${encodeURIComponent(uris)}`,
+      );
+      const savedStatus: boolean[] = await response.json();
 
       const formattedResults = albumIds
         .map((albumId, i) => {

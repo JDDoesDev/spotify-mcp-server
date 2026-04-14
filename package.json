@@ -1,10 +1,15 @@
 {
   "type": "module",
-  "name": "spotify-mcp-server",
-  "version": "1.0.0",
+  "name": "@jddoesdev/spotify-mcp-server",
+  "version": "1.0.6",
+  "description": "A Model Context Protocol server for Spotify integration",
   "main": "index.js",
   "bin": {
     "spotify-mcp": "./build/index.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jddoesdev/spotify-mcp-server.git"
   },
   "scripts": {
     "build": "tsc && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
@@ -13,10 +18,12 @@
     "lint:fix": "biome check --write --unsafe --organize-imports-enabled=true",
     "typecheck": "tsc --noEmit"
   },
-  "files": ["build"],
+  "files": [
+    "build"
+  ],
   "keywords": [],
-  "author": "Marcel Marais",
-  "description": "A Model Context Protocol server for Spotify integration",
+  "author": "JD Flynn",
+  "license": "GPL-3.0-or-later",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.10.1",
     "@spotify/web-api-ts-sdk": "^1.2.0",
