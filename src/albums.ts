@@ -1,8 +1,8 @@
-import type { MaxInt } from '@spotify/web-api-ts-sdk';
+import type { Album, MaxInt } from '@spotify/web-api-ts-sdk';
 import { z } from 'zod';
 import { defineTool } from './tool.js';
 import type { SpotifyHandlerExtra } from './types.js';
-import { formatDuration, handleSpotifyRequest } from './utils.js';
+import { formatDuration, handleSpotifyRequest, spotifyFetch } from './utils.js';
 
 const getAlbums = defineTool({
   name: 'getAlbums',
@@ -40,11 +40,21 @@ const getAlbums = defineTool({
     }
 
     try {
-      const albums = await handleSpotifyRequest(async (spotifyApi) => {
-        return ids.length === 1
-          ? [await spotifyApi.albums.get(ids[0])]
-          : await spotifyApi.albums.get(ids);
-      });
+      // The batch endpoint (GET /albums?ids=) was removed in the February
+      // 2026 Web API changes, so fetch each album individually. A failure on
+      // one ID marks just that album as not found; if every request fails,
+      // surface the first error (e.g. an auth problem) instead.
+      const results = await Promise.allSettled(
+        ids.map((id) =>
+          spotifyFetch<Album>(`albums/${encodeURIComponent(id)}`),
+        ),
+      );
+      if (results.every((r) => r.status === 'rejected')) {
+        throw (results[0] as PromiseRejectedResult).reason;
+      }
+      const albums = results.map((r) =>
+        r.status === 'fulfilled' ? r.value : null,
+      );
 
       if (albums.length === 0) {
         return {
@@ -57,7 +67,7 @@ const getAlbums = defineTool({
         };
       }
 
-      if (albums.length === 1) {
+      if (albums.length === 1 && albums[0]) {
         const album = albums[0];
         const artists = album.artists.map((a) => a.name).join(', ');
         const releaseDate = album.release_date;
@@ -215,10 +225,11 @@ const saveOrRemoveAlbumForUser = defineTool({
     }
 
     try {
-      await handleSpotifyRequest(async (spotifyApi) => {
-        return action === 'save'
-          ? await spotifyApi.currentUser.albums.saveAlbums(albumIds)
-          : await spotifyApi.currentUser.albums.removeSavedAlbums(albumIds);
+      // PUT/DELETE /me/albums were removed in the February 2026 Web API
+      // changes; /me/library takes Spotify URIs instead of IDs.
+      await spotifyFetch('me/library', {
+        method: action === 'save' ? 'PUT' : 'DELETE',
+        query: { uris: albumIds.map((id) => `spotify:album:${id}`).join(',') },
       });
 
       const actionPastTense = action === 'save' ? 'saved' : 'removed';
@@ -271,8 +282,10 @@ const checkUsersSavedAlbums = defineTool({
     }
 
     try {
-      const savedStatus = await handleSpotifyRequest(async (spotifyApi) => {
-        return await spotifyApi.currentUser.albums.hasSavedAlbums(albumIds);
+      // GET /me/albums/contains was removed in the February 2026 Web API
+      // changes; /me/library/contains takes Spotify URIs instead of IDs.
+      const savedStatus = await spotifyFetch<boolean[]>('me/library/contains', {
+        query: { uris: albumIds.map((id) => `spotify:album:${id}`).join(',') },
       });
 
       const formattedResults = albumIds

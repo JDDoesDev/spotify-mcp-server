@@ -243,6 +243,15 @@ const cases = [
     text: /Test Album/,
   },
   {
+    name: 'getAlbums',
+    args: { albumIds: ['album1', 'missing'] },
+    http: [
+      { url: 'albums/album1', response: album },
+      { url: 'albums/missing', status: 404, response: { error: {} } },
+    ],
+    text: /1\. "Test Album"[\s\S]*2\. \[Album not found\]/,
+  },
+  {
     name: 'getAlbumTracks',
     args: { albumId: 'album1', limit: 2, offset: 0 },
     http: [
@@ -253,13 +262,29 @@ const cases = [
   {
     name: 'saveOrRemoveAlbumForUser',
     args: { albumIds: ['album1'], action: 'save' },
-    http: [{ url: 'me/albums', method: 'PUT', body: ['album1'] }],
+    http: [{ url: 'me/library?uris=spotify%3Aalbum%3Aalbum1', method: 'PUT' }],
     text: /saved/,
+  },
+  {
+    name: 'saveOrRemoveAlbumForUser',
+    args: { albumIds: ['album1', 'album2'], action: 'remove' },
+    http: [
+      {
+        url: 'me/library?uris=spotify%3Aalbum%3Aalbum1%2Cspotify%3Aalbum%3Aalbum2',
+        method: 'DELETE',
+      },
+    ],
+    text: /removed 2 albums/,
   },
   {
     name: 'checkUsersSavedAlbums',
     args: { albumIds: ['album1'] },
-    http: [{ url: 'me/albums/contains?ids=album1', response: [true] }],
+    http: [
+      {
+        url: 'me/library/contains?uris=spotify%3Aalbum%3Aalbum1',
+        response: [true],
+      },
+    ],
     text: /album1: Saved/,
   },
   {

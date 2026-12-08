@@ -3,6 +3,8 @@
 <h1>Spotify MCP Server</h1>
 </div>
 
+> **Fork notice**: This is a fork of [marcelmarais/spotify-mcp-server](https://github.com/marcelmarais/spotify-mcp-server), kept in sync with upstream. The only difference is that the album tools (`getAlbums`, `saveOrRemoveAlbumForUser`, `checkUsersSavedAlbums`) use the endpoints introduced in the [February 2026 Web API changes](https://developer.spotify.com/documentation/web-api/references/changes/february-2026) (`GET /albums/{id}` and `/me/library`) instead of the removed `GET /albums?ids=` and `/me/albums` endpoints.
+
 A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server that enables AI assistants like Cursor & Claude to control Spotify playback and manage playlists.
 
 Built by Marcel Marais · [Differentiated](https://differentiated.io) · [LinkedIn](https://www.linkedin.com/in/marcelmarais1/) · [X](https://x.com/marcelmarais)
@@ -319,7 +321,7 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
 ### Installation
 
 ```bash
-git clone https://github.com/marcelmarais/spotify-mcp-server.git
+git clone https://github.com/jddoesdev/spotify-mcp-server.git
 cd spotify-mcp-server
 npm ci
 npm run build
