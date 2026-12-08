@@ -1,15 +1,14 @@
 import { z } from 'zod';
-import type { SpotifyHandlerExtra, tool } from './types.js';
+import { defineTool, spotifyId } from './tool.js';
+import type { SpotifyHandlerExtra } from './types.js';
 import { handleSpotifyRequest, spotifyFetch } from './utils.js';
 
-const getPlaylist: tool<{
-  playlistId: z.ZodString;
-}> = {
+const getPlaylist = defineTool({
   name: 'getPlaylist',
   description:
     'Get details of a specific Spotify playlist including tracks count, description and owner',
   schema: {
-    playlistId: z.string().describe('The Spotify ID of the playlist'),
+    playlistId: spotifyId.describe('The Spotify ID of the playlist'),
   },
   handler: async (args, _extra: SpotifyHandlerExtra) => {
     const { playlistId } = args;
@@ -21,7 +20,13 @@ const getPlaylist: tool<{
 
       const owner =
         playlist.owner?.display_name ?? playlist.owner?.id ?? 'Unknown';
-      const tracksTotal = (playlist as any).items?.total ?? (playlist as any).tracks?.total ?? 0;
+      // Since the March 2026 migration the track container is returned as
+      // `items`; older responses (and the SDK types) still say `tracks`.
+      const counts = playlist as unknown as {
+        tracks?: { total?: number };
+        items?: { total?: number };
+      };
+      const tracksTotal = counts.tracks?.total ?? counts.items?.total ?? 0;
       const isPublic = playlist.public ? 'Public' : 'Private';
       const isCollaborative = playlist.collaborative ? ' | Collaborative' : '';
       const description = playlist.description
@@ -57,20 +62,14 @@ const getPlaylist: tool<{
       };
     }
   },
-};
+});
 
-const updatePlaylist: tool<{
-  playlistId: z.ZodString;
-  name: z.ZodOptional<z.ZodString>;
-  description: z.ZodOptional<z.ZodString>;
-  public: z.ZodOptional<z.ZodBoolean>;
-  collaborative: z.ZodOptional<z.ZodBoolean>;
-}> = {
+const updatePlaylist = defineTool({
   name: 'updatePlaylist',
   description:
     'Update the details of a Spotify playlist (name, description, public/private, collaborative)',
   schema: {
-    playlistId: z.string().describe('The Spotify ID of the playlist'),
+    playlistId: spotifyId.describe('The Spotify ID of the playlist'),
     name: z.string().optional().describe('New name for the playlist'),
     description: z
       .string()
@@ -145,18 +144,14 @@ const updatePlaylist: tool<{
       };
     }
   },
-};
+});
 
-const removeTracksFromPlaylist: tool<{
-  playlistId: z.ZodString;
-  trackIds: z.ZodArray<z.ZodString>;
-  snapshotId: z.ZodOptional<z.ZodString>;
-}> = {
+const removeTracksFromPlaylist = defineTool({
   name: 'removeTracksFromPlaylist',
   description:
     'Remove one or more tracks from a Spotify playlist (max 100 tracks per request)',
   schema: {
-    playlistId: z.string().describe('The Spotify ID of the playlist'),
+    playlistId: spotifyId.describe('The Spotify ID of the playlist'),
     trackIds: z
       .array(z.string())
       .min(1)
@@ -173,14 +168,18 @@ const removeTracksFromPlaylist: tool<{
     const { playlistId, trackIds, snapshotId } = args;
 
     try {
-      const tracks = trackIds.map((id) => ({ uri: `spotify:track:${id}` }));
+      const items = trackIds.map((id) => ({
+        uri: id.startsWith('spotify:') ? id : `spotify:track:${id}`,
+      }));
 
-      await spotifyFetch(`/playlists/${playlistId}/items`, {
+      // Hit /items directly: SDK targets the deprecated /tracks endpoint
+      // (see spotifyFetch JSDoc for context on the March 2026 migration).
+      await spotifyFetch(`playlists/${playlistId}/items`, {
         method: 'DELETE',
-        body: JSON.stringify({
-          tracks,
+        body: {
+          items,
           ...(snapshotId ? { snapshot_id: snapshotId } : {}),
-        }),
+        },
       });
 
       return {
@@ -206,20 +205,14 @@ const removeTracksFromPlaylist: tool<{
       };
     }
   },
-};
+});
 
-const reorderPlaylistItems: tool<{
-  playlistId: z.ZodString;
-  rangeStart: z.ZodNumber;
-  insertBefore: z.ZodNumber;
-  rangeLength: z.ZodOptional<z.ZodNumber>;
-  snapshotId: z.ZodOptional<z.ZodString>;
-}> = {
+const reorderPlaylistItems = defineTool({
   name: 'reorderPlaylistItems',
   description:
     'Reorder a range of tracks within a Spotify playlist by moving them to a new position',
   schema: {
-    playlistId: z.string().describe('The Spotify ID of the playlist'),
+    playlistId: spotifyId.describe('The Spotify ID of the playlist'),
     rangeStart: z
       .number()
       .nonnegative()
@@ -247,14 +240,15 @@ const reorderPlaylistItems: tool<{
       args;
 
     try {
-      await spotifyFetch(`/playlists/${playlistId}/items`, {
+      // Hit /items directly: see spotifyFetch JSDoc for context.
+      await spotifyFetch(`playlists/${playlistId}/items`, {
         method: 'PUT',
-        body: JSON.stringify({
+        body: {
           range_start: rangeStart,
           insert_before: insertBefore,
           ...(rangeLength !== undefined ? { range_length: rangeLength } : {}),
           ...(snapshotId ? { snapshot_id: snapshotId } : {}),
-        }),
+        },
       });
 
       const count = rangeLength ?? 1;
@@ -281,11 +275,53 @@ const reorderPlaylistItems: tool<{
       };
     }
   },
-};
+});
+
+const unfollowPlaylist = defineTool({
+  name: 'unfollowPlaylist',
+  description:
+    "Remove a playlist from the current user's library (unfollow). " +
+    'Note: Spotify does not allow permanent deletion of playlists via the API.',
+  schema: {
+    playlistId: spotifyId.describe(
+      'The Spotify ID of the playlist to unfollow',
+    ),
+  },
+  handler: async (args, _extra: SpotifyHandlerExtra) => {
+    const { playlistId } = args;
+
+    try {
+      await spotifyFetch(`playlists/${playlistId}/followers`, {
+        method: 'DELETE',
+      });
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Successfully unfollowed playlist (ID: ${playlistId})`,
+          },
+        ],
+      };
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error unfollowing playlist: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          },
+        ],
+      };
+    }
+  },
+});
 
 export const playlistTools = [
   getPlaylist,
   updatePlaylist,
   removeTracksFromPlaylist,
   reorderPlaylistItems,
+  unfollowPlaylist,
 ];
